@@ -1,0 +1,212 @@
+# Definición de las 3 subredes solicitadas usando el rango RFC 2544 (198.18.x.x)
+networks:
+  net_acc:
+    name: net_acc
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 198.18.1.0/24
+          gateway: 198.18.1.254
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected # Requisito: Evita descarte de paquetes ruteados
+
+  net_core:
+    name: net_core
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 198.18.2.0/24
+          gateway: 198.18.2.254
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
+
+  net_srv:
+    name: net_srv
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 198.18.3.0/24
+          gateway: 198.18.3.254
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
+
+services:
+  # -----------------------------------------------------------
+  # ROUTER WAN (Netem: Retardo y Pérdida) (Comun a Parte 1 y 2)
+  # -----------------------------------------------------------
+  r_wan:
+    build: .
+    image: trafico-fmn
+    container_name: r_wan
+    hostname: r_wan
+    cpuset: "1"              #Asignacion de nucleo
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.ip_forward=1 # Requisito: Habilita el ruteo de paquetes
+    networks:
+      net_acc:
+        ipv4_address: 198.18.1.1
+      net_core:
+        ipv4_address: 198.18.2.1
+    command: tail -f /dev/null
+
+  # ----------------------------------------------------
+  # ROUTER CUELLO DE BOTELLA (TBF: Capacidad y Buffer)
+  # ----------------------------------------------------
+  r_bn:
+    image: trafico-fmn
+    container_name: r_bn
+    hostname: r_bn
+    cpuset: "1"
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.ip_forward=1
+    networks:
+      net_core:
+        ipv4_address: 198.18.2.2
+      net_srv:
+        ipv4_address: 198.18.3.1
+    command: tail -f /dev/null
+
+  # ----------------------------------------------------
+  # PARTE 1: TCP (iperf3)
+  # ----------------------------------------------------
+  cli:
+    image: trafico-fmn
+    container_name: cli
+    hostname: cli
+    profiles: ["parte1"]
+
+    # Principio de mínimo privilegio: otorga permisos de red aislados (ip route, tc, ethtool)
+    # dentro del contenedor sin darle acceso total (privileged) al hardware del host.
+    cap_add:
+      - NET_ADMIN # Requisito: Permite usar ethtool y tc
+    networks:
+      net_acc:
+        ipv4_address: 198.18.1.10
+    command: tail -f /dev/null # Mantiene el contenedor vivo
+  # ----------------------------------------------------
+  # SERVIDOR (iperf3)
+  # ----------------------------------------------------
+  srv:
+    image: trafico-fmn
+    container_name: srv
+    hostname: srv
+    profiles: ["parte1"]  # Solo se enciende si ejecutas compose con este perfil
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.tcp_slow_start_after_idle=0 # Requisito del enunciado
+    networks:
+      net_srv:
+        ipv4_address: 198.18.3.10
+    command: iperf3 -s # Levanta el servidor iperf3 en modo escucha
+
+  #---------------------------------------------------------------
+  # PARTE 2: COLAS HTTP
+  #---------------------------------------------------------------
+  gen:
+    image: trafico-fmn
+    container_name: gen
+    hostname: gen
+    profiles: ["parte2"]
+    cpuset: "2"
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - ./app:/app
+    networks:
+      net_acc:
+        ipv4_address: 198.18.1.10
+    command: tail -f /dev/null
+
+  lb:
+    image: trafico-fmn
+    container_name: lb
+    hostname: lb
+    profiles: ["parte2"]
+    cpuset: "3"
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.tcp_slow_start_after_idle=0
+    volumes:
+      - ./config:/config
+    networks:
+      net_srv:
+        ipv4_address: 198.18.3.10
+    command: tail -f /dev/null
+
+  api1:
+    image: trafico-fmn
+    container_name: api1
+    hostname: api1
+    profiles: ["parte2"]
+    cpuset: "4"
+    cpu_period: 10000
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.tcp_slow_start_after_idle=0
+    volumes:
+      - ./app:/app
+    networks:
+      net_srv:
+        ipv4_address: 198.18.3.11
+    command: tail -f /dev/null
+
+  api2:
+    image: trafico-fmn
+    container_name: api2
+    hostname: api2
+    profiles: ["parte2"]
+    cpuset: "5"
+    cpu_period: 10000
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.tcp_slow_start_after_idle=0
+    volumes:
+      - ./app:/app
+    networks:
+      net_srv:
+        ipv4_address: 198.18.3.12
+    command: tail -f /dev/null
+
+  api3:
+    image: trafico-fmn
+    container_name: api3
+    hostname: api3
+    profiles: ["parte2"]
+    cpuset: "6"
+    cpu_period: 10000
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.tcp_slow_start_after_idle=0
+    volumes:
+      - ./app:/app
+    networks:
+      net_srv:
+        ipv4_address: 198.18.3.13
+    command: tail -f /dev/null
+
+  api4:
+    image: trafico-fmn
+    container_name: api4
+    hostname: api4
+    profiles: ["parte2"]
+    cpuset: "7"
+    cpu_period: 10000
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.tcp_slow_start_after_idle=0
+    volumes:
+      - ./app:/app
+    networks:
+      net_srv:
+        ipv4_address: 198.18.3.14
+    command: tail -f /dev/null
